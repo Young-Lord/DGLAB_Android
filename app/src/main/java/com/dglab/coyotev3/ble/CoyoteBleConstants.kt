@@ -1,0 +1,15 @@
+package com.dglab.coyotev3.ble
+
+import java.util.UUID
+
+object CoyoteBleConstants {
+    val SERVICE_V3_UUID: UUID = UUID.fromString("0000180c-0000-1000-8000-00805f9b34fb")
+    val WRITE_CHARACTERISTIC_UUID: UUID = UUID.fromString("0000150a-0000-1000-8000-00805f9b34fb")
+    val NOTIFY_CHARACTERISTIC_UUID: UUID = UUID.fromString("0000150b-0000-1000-8000-00805f9b34fb")
+
+    val BATTERY_SERVICE_UUID: UUID = UUID.fromString("0000180a-0000-1000-8000-00805f9b34fb")
+    val BATTERY_CHARACTERISTIC_UUID: UUID = UUID.fromString("00001500-0000-1000-8000-00805f9b34fb")
+
+    const val NAME_PREFIX_MAIN = "47"
+    const val NAME_HINT_MAIN = "47L121000"
+}
