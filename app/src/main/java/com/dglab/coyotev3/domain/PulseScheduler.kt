@@ -22,6 +22,12 @@ class PulseScheduler(
     private var sequenceCounter: Int = 0
     private var forceZero: Boolean = false
     private var frameIndex: Int = 0
+    private var globalMaxA: Int = 120
+    private var globalMaxB: Int = 120
+    private var lastStrengthA: Int = 0
+    private var lastStrengthB: Int = 0
+    private var pendingAbsoluteA: Int? = null
+    private var pendingAbsoluteB: Int? = null
 
     private var channelAFrames: List<ChannelFrame> = listOf(defaultFrame())
     private var channelBFrames: List<ChannelFrame> = listOf(mutedFrame())
@@ -46,6 +52,18 @@ class PulseScheduler(
         pendingDeltaB += deltaB
     }
 
+    fun setStrengthAbsolute(strengthA: Int? = null, strengthB: Int? = null) {
+        strengthA?.let { pendingAbsoluteA = it.coerceIn(0, globalMaxA) }
+        strengthB?.let { pendingAbsoluteB = it.coerceIn(0, globalMaxB) }
+    }
+
+    fun setGlobalMax(maxA: Int, maxB: Int) {
+        globalMaxA = maxA.coerceIn(0, 200)
+        globalMaxB = maxB.coerceIn(0, 200)
+        pendingAbsoluteA = pendingAbsoluteA?.coerceIn(0, globalMaxA)
+        pendingAbsoluteB = pendingAbsoluteB?.coerceIn(0, globalMaxB)
+    }
+
     fun emergencyStop() {
         pendingDeltaA = 0
         pendingDeltaB = 0
@@ -63,6 +81,8 @@ class PulseScheduler(
     }
 
     fun onB1(message: B1Message) {
+        lastStrengthA = message.strengthA
+        lastStrengthB = message.strengthB
         if (message.sequence == waitingSequence && waitingSequence != 0) {
             inputAllowed = true
             waitingSequence = 0
@@ -83,13 +103,38 @@ class PulseScheduler(
             waitingSequence = seq
             inputAllowed = false
             forceZero = false
+        } else if (inputAllowed && (pendingAbsoluteA != null || pendingAbsoluteB != null)) {
+            seq = nextSequence()
+            modeNibble = (MODE_ABSOLUTE shl 2) or MODE_ABSOLUTE
+            strengthA = (pendingAbsoluteA ?: lastStrengthA).coerceIn(0, globalMaxA)
+            strengthB = (pendingAbsoluteB ?: lastStrengthB).coerceIn(0, globalMaxB)
+            pendingAbsoluteA = null
+            pendingAbsoluteB = null
+            waitingSequence = seq
+            inputAllowed = false
         } else if (inputAllowed && (pendingDeltaA != 0 || pendingDeltaB != 0)) {
             val modeA = deltaToMode(pendingDeltaA)
             val modeB = deltaToMode(pendingDeltaB)
+            val requestedA = kotlin.math.abs(pendingDeltaA).coerceIn(0, 200)
+            val requestedB = kotlin.math.abs(pendingDeltaB).coerceIn(0, 200)
+            val allowedA = when {
+                pendingDeltaA > 0 -> (globalMaxA - lastStrengthA).coerceAtLeast(0)
+                pendingDeltaA < 0 -> lastStrengthA.coerceAtLeast(0)
+                else -> 0
+            }
+            val allowedB = when {
+                pendingDeltaB > 0 -> (globalMaxB - lastStrengthB).coerceAtLeast(0)
+                pendingDeltaB < 0 -> lastStrengthB.coerceAtLeast(0)
+                else -> 0
+            }
+            val finalStrengthA = requestedA.coerceAtMost(allowedA)
+            val finalStrengthB = requestedB.coerceAtMost(allowedB)
+            val finalModeA = if (finalStrengthA == 0) MODE_NONE else modeA
+            val finalModeB = if (finalStrengthB == 0) MODE_NONE else modeB
             seq = nextSequence()
-            modeNibble = (modeA shl 2) or modeB
-            strengthA = kotlin.math.abs(pendingDeltaA).coerceIn(0, 200)
-            strengthB = kotlin.math.abs(pendingDeltaB).coerceIn(0, 200)
+            modeNibble = (finalModeA shl 2) or finalModeB
+            strengthA = finalStrengthA
+            strengthB = finalStrengthB
             pendingDeltaA = 0
             pendingDeltaB = 0
             waitingSequence = seq
@@ -101,8 +146,8 @@ class PulseScheduler(
             strengthB = 0
         }
 
-        val aFrame = channelAFrames[frameIndex % channelAFrames.size]
-        val bFrame = channelBFrames[frameIndex % channelBFrames.size]
+        val aFrame = clampFrame(channelAFrames[frameIndex % channelAFrames.size], globalMaxA)
+        val bFrame = clampFrame(channelBFrames[frameIndex % channelBFrames.size], globalMaxB)
         frameIndex += 1
 
         val input = B0CommandInput(
@@ -127,6 +172,13 @@ class PulseScheduler(
             delta < 0 -> MODE_SUB
             else -> MODE_NONE
         }
+    }
+
+    private fun clampFrame(frame: ChannelFrame, maxStrength: Int): ChannelFrame {
+        return ChannelFrame(
+            frequencies = frame.frequencies.copyOf(),
+            strengths = frame.strengths.map { it.coerceIn(0, maxStrength) }.toIntArray()
+        )
     }
 
     private companion object {

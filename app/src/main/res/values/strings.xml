@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">Coyote V3 Controller</string>
+    <string name="tile_output_label">输出控制</string>
 </resources>
