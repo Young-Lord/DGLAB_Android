@@ -2,6 +2,7 @@ package com.dglab.coyotev3.ui
 
 import android.app.Application
 import android.bluetooth.BluetoothDevice
+import android.os.Build
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.dglab.coyotev3.domain.ConnectionState
@@ -54,6 +55,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun startScan() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            appendLog("权限策略: Android 12+ 使用 Nearby devices (SCAN/CONNECT), 不依赖定位权限")
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            appendLog("权限策略: Android 10/11 需要前台+后台定位权限用于后台扫描")
+        } else {
+            appendLog("权限策略: Android 9 及以下需要前台定位权限")
+        }
+
         val missing = BlePermissions.missingPermissions(getApplication())
         if (missing.isNotEmpty()) {
             val message = "缺少权限: ${missing.joinToString { BlePermissions.shortName(it) }}"
