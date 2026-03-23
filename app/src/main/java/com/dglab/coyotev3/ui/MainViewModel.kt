@@ -3,9 +3,13 @@ package com.dglab.coyotev3.ui
 import android.app.Application
 import android.bluetooth.BluetoothDevice
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
 import com.dglab.coyotev3.domain.ConnectionState
 import com.dglab.coyotev3.ble.CoyoteBleClient
 import com.dglab.coyotev3.domain.BleDeviceItem
+import com.dglab.coyotev3.domain.PulseScheduler
+import com.dglab.coyotev3.protocol.BfCommandInput
+import com.dglab.coyotev3.protocol.V3ProtocolCodec
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -17,11 +21,15 @@ data class MainUiState(
     val devices: List<BleDeviceItem> = emptyList(),
     val batteryLevel: Int? = null,
     val lastNotifyHex: String = "",
+    val deviceStrengthA: Int = 0,
+    val deviceStrengthB: Int = 0,
+    val isSending: Boolean = false,
     val logs: List<String> = listOf("应用已启动")
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val bleClient = CoyoteBleClient(application)
+    private val scheduler = PulseScheduler(sendB0 = bleClient::write)
     private val discoveredDevices = linkedMapOf<String, BluetoothDevice>()
 
     private val _state = MutableStateFlow(MainUiState())
@@ -89,7 +97,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         bleClient.connect(
             device = device,
             onConnected = { name ->
+                val bfDefaults = V3ProtocolCodec.encodeBf(
+                    BfCommandInput(
+                        softLimitA = 120,
+                        softLimitB = 120,
+                        freqBalanceA = 100,
+                        freqBalanceB = 100,
+                        strengthBalanceA = 100,
+                        strengthBalanceB = 100
+                    )
+                )
+                bleClient.write(bfDefaults)
                 appendLog("已连接 ${name ?: address}")
+                appendLog("已下发 BF 默认软上限")
                 _state.update {
                     it.copy(
                         connectionState = ConnectionState.Connected(name),
@@ -98,11 +118,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             },
             onDisconnected = {
+                scheduler.stop()
                 appendLog("设备断开")
                 _state.update {
                     it.copy(
                         connectionState = ConnectionState.Disconnected,
-                        statusMessage = "已断开"
+                        statusMessage = "已断开",
+                        isSending = false
                     )
                 }
             },
@@ -117,6 +139,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             },
             onNotifyData = { bytes ->
                 _state.update { it.copy(lastNotifyHex = bytes.toHexString()) }
+                val b1 = V3ProtocolCodec.decodeB1(bytes)
+                if (b1 != null) {
+                    scheduler.onB1(b1)
+                    _state.update {
+                        it.copy(
+                            deviceStrengthA = b1.strengthA,
+                            deviceStrengthB = b1.strengthB
+                        )
+                    }
+                }
             },
             onBatteryData = { level ->
                 if (level >= 0) {
@@ -128,11 +160,53 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun disconnect() {
+        scheduler.stop()
         bleClient.disconnect()
         appendLog("手动断开连接")
         _state.update {
-            it.copy(connectionState = ConnectionState.Disconnected, statusMessage = "已断开")
+            it.copy(
+                connectionState = ConnectionState.Disconnected,
+                statusMessage = "已断开",
+                isSending = false
+            )
         }
+    }
+
+    fun startSending() {
+        scheduler.start(viewModelScope)
+        appendLog("开始 100ms 周期发送 B0")
+        _state.update { it.copy(isSending = true) }
+    }
+
+    fun stopSending() {
+        scheduler.stop()
+        appendLog("停止发送 B0")
+        _state.update { it.copy(isSending = false) }
+    }
+
+    fun incrementA() {
+        scheduler.adjustStrength(deltaA = 1)
+        appendLog("A 通道请求 +1")
+    }
+
+    fun decrementA() {
+        scheduler.adjustStrength(deltaA = -1)
+        appendLog("A 通道请求 -1")
+    }
+
+    fun incrementB() {
+        scheduler.adjustStrength(deltaB = 1)
+        appendLog("B 通道请求 +1")
+    }
+
+    fun decrementB() {
+        scheduler.adjustStrength(deltaB = -1)
+        appendLog("B 通道请求 -1")
+    }
+
+    fun emergencyStop() {
+        scheduler.emergencyStop()
+        appendLog("触发紧急停止，等待下一个周期写入")
     }
 
     private fun appendLog(log: String) {

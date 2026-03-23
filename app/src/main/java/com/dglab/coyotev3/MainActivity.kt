@@ -54,7 +54,14 @@ class MainActivity : ComponentActivity() {
                 },
                 onStopScan = viewModel::stopScan,
                 onConnect = viewModel::connect,
-                onDisconnect = viewModel::disconnect
+                onDisconnect = viewModel::disconnect,
+                onStartSending = viewModel::startSending,
+                onStopSending = viewModel::stopSending,
+                onIncrementA = viewModel::incrementA,
+                onDecrementA = viewModel::decrementA,
+                onIncrementB = viewModel::incrementB,
+                onDecrementB = viewModel::decrementB,
+                onEmergencyStop = viewModel::emergencyStop
             )
         }
     }
@@ -66,7 +73,14 @@ private fun AppRoot(
     onRequestPermissionAndScan: () -> Unit,
     onStopScan: () -> Unit,
     onConnect: (String) -> Unit,
-    onDisconnect: () -> Unit
+    onDisconnect: () -> Unit,
+    onStartSending: () -> Unit,
+    onStopSending: () -> Unit,
+    onIncrementA: () -> Unit,
+    onDecrementA: () -> Unit,
+    onIncrementB: () -> Unit,
+    onDecrementB: () -> Unit,
+    onEmergencyStop: () -> Unit
 ) {
     var allPermissionsGranted by remember { mutableStateOf(false) }
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -97,11 +111,13 @@ private fun AppRoot(
                 style = MaterialTheme.typography.bodyMedium
             )
             Text(text = "电量: ${state.batteryLevel?.let { "$it%" } ?: "--"}")
+            Text(text = "强度 A/B: ${state.deviceStrengthA}/${state.deviceStrengthB}")
             Text(
                 text = "最近通知: ${state.lastNotifyHex.ifBlank { "--" }}",
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.padding(top = 4.dp)
             )
+            Text(text = "发送状态: ${if (state.isSending) "运行中" else "已停止"}")
 
             Spacer(modifier = Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -120,6 +136,21 @@ private fun AppRoot(
                 Button(onClick = onDisconnect) {
                     Text("断开连接")
                 }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = onStartSending) { Text("开始发送") }
+                Button(onClick = onStopSending) { Text("停止发送") }
+                Button(onClick = onEmergencyStop) { Text("紧急停止") }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = onIncrementA) { Text("A+") }
+                Button(onClick = onDecrementA) { Text("A-") }
+                Button(onClick = onIncrementB) { Text("B+") }
+                Button(onClick = onDecrementB) { Text("B-") }
             }
 
             Spacer(modifier = Modifier.height(12.dp))
