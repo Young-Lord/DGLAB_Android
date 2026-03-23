@@ -8,6 +8,7 @@ import android.bluetooth.BluetoothGattCallback
 import android.bluetooth.BluetoothGattCharacteristic
 import android.bluetooth.BluetoothGattDescriptor
 import android.bluetooth.BluetoothGattService
+import android.bluetooth.BluetoothStatusCodes
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
 import android.bluetooth.le.BluetoothLeScanner
@@ -157,6 +158,7 @@ class CoyoteBleClient(context: Context) {
             }
 
             @Deprecated("Deprecated in Java")
+            @Suppress("DEPRECATION")
             override fun onCharacteristicChanged(
                 gatt: BluetoothGatt,
                 characteristic: BluetoothGattCharacteristic
@@ -179,6 +181,7 @@ class CoyoteBleClient(context: Context) {
             }
 
             @Deprecated("Deprecated in Java")
+            @Suppress("DEPRECATION")
             override fun onCharacteristicRead(
                 gatt: BluetoothGatt,
                 characteristic: BluetoothGattCharacteristic,
@@ -201,8 +204,7 @@ class CoyoteBleClient(context: Context) {
         val gatt = bluetoothGatt ?: return false
         val service: BluetoothGattService = gatt.getService(CoyoteBleConstants.SERVICE_V3_UUID) ?: return false
         val characteristic = service.getCharacteristic(CoyoteBleConstants.WRITE_CHARACTERISTIC_UUID) ?: return false
-        characteristic.value = data
-        return gatt.writeCharacteristic(characteristic)
+        return writeCharacteristicCompat(gatt, characteristic, data)
     }
 
     @SuppressLint("MissingPermission")
@@ -210,8 +212,45 @@ class CoyoteBleClient(context: Context) {
         gatt.setCharacteristicNotification(characteristic, true)
         val cccd: BluetoothGattDescriptor =
             characteristic.getDescriptor(CoyoteBleConstants.CCCD_UUID) ?: return
-        cccd.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
-        gatt.writeDescriptor(cccd)
+        writeDescriptorCompat(gatt, cccd, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun writeCharacteristicCompat(
+        gatt: BluetoothGatt,
+        characteristic: BluetoothGattCharacteristic,
+        data: ByteArray
+    ): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            gatt.writeCharacteristic(
+                characteristic,
+                data,
+                BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+            ) == BluetoothStatusCodes.SUCCESS
+        } else {
+            @Suppress("DEPRECATION")
+            run {
+                characteristic.value = data
+                gatt.writeCharacteristic(characteristic)
+            }
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun writeDescriptorCompat(
+        gatt: BluetoothGatt,
+        descriptor: BluetoothGattDescriptor,
+        data: ByteArray
+    ): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            gatt.writeDescriptor(descriptor, data) == BluetoothStatusCodes.SUCCESS
+        } else {
+            @Suppress("DEPRECATION")
+            run {
+                descriptor.value = data
+                gatt.writeDescriptor(descriptor)
+            }
+        }
     }
 
 }
