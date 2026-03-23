@@ -76,13 +76,22 @@ class CoyoteBleClient(context: Context) {
         onNotifyData: (ByteArray) -> Unit,
         onBatteryData: (Int) -> Unit
     ) {
+        if (!isBluetoothEnabled()) {
+            onError("蓝牙未开启")
+            return
+        }
         stopScan()
         bluetoothGatt?.close()
 
         bluetoothGatt = device.connectGatt(appContext, false, object : BluetoothGattCallback() {
             override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
                 if (status != BluetoothGatt.GATT_SUCCESS) {
-                    onError("连接失败 status=$status")
+                    val reason = if (status == 133) {
+                        "连接失败 status=133，请断开后重试"
+                    } else {
+                        "连接失败 status=$status"
+                    }
+                    onError(reason)
                     gatt.close()
                     bluetoothGatt = null
                     return
@@ -117,6 +126,8 @@ class CoyoteBleClient(context: Context) {
                     controlService.getCharacteristic(CoyoteBleConstants.NOTIFY_CHARACTERISTIC_UUID)
                 if (notifyCharacteristic != null) {
                     enableNotification(gatt, notifyCharacteristic)
+                } else {
+                    onError("未找到 150B 通知特性")
                 }
 
                 val batteryService = gatt.getService(CoyoteBleConstants.BATTERY_SERVICE_UUID)
@@ -125,6 +136,8 @@ class CoyoteBleClient(context: Context) {
                 if (batteryCharacteristic != null) {
                     enableNotification(gatt, batteryCharacteristic)
                     gatt.readCharacteristic(batteryCharacteristic)
+                } else {
+                    onError("未找到 1500 电量特性")
                 }
 
                 onConnected(gatt.device.name)
