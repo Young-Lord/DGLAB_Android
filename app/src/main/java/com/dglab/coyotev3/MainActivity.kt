@@ -20,7 +20,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Divider
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -61,7 +61,9 @@ class MainActivity : ComponentActivity() {
                 onDecrementA = viewModel::decrementA,
                 onIncrementB = viewModel::incrementB,
                 onDecrementB = viewModel::decrementB,
-                onEmergencyStop = viewModel::emergencyStop
+                onEmergencyStop = viewModel::emergencyStop,
+                onSelectPreset = viewModel::selectPreset,
+                onApplySoftLimit = viewModel::applySoftLimit
             )
         }
     }
@@ -80,7 +82,9 @@ private fun AppRoot(
     onDecrementA: () -> Unit,
     onIncrementB: () -> Unit,
     onDecrementB: () -> Unit,
-    onEmergencyStop: () -> Unit
+    onEmergencyStop: () -> Unit,
+    onSelectPreset: (String) -> Unit,
+    onApplySoftLimit: (Int, Int) -> Unit
 ) {
     var allPermissionsGranted by remember { mutableStateOf(false) }
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -153,6 +157,24 @@ private fun AppRoot(
                 Button(onClick = onDecrementB) { Text("B-") }
             }
 
+            Spacer(modifier = Modifier.height(8.dp))
+            Text("波形选择", style = MaterialTheme.typography.titleSmall)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                state.presets.forEach { preset ->
+                    Button(onClick = { onSelectPreset(preset.id) }) {
+                        Text(if (state.selectedPresetId == preset.id) "${preset.label}*" else preset.label)
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+            Text("软上限 A/B: ${state.softLimitA}/${state.softLimitB}")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { onApplySoftLimit(80, 80) }) { Text("80") }
+                Button(onClick = { onApplySoftLimit(120, 120) }) { Text("120") }
+                Button(onClick = { onApplySoftLimit(160, 160) }) { Text("160") }
+            }
+
             Spacer(modifier = Modifier.height(12.dp))
             Text("设备列表", style = MaterialTheme.typography.titleMedium)
             DeviceList(devices = state.devices, onConnect = onConnect)
@@ -195,7 +217,7 @@ private fun DeviceList(devices: List<BleDeviceItem>, onConnect: (String) -> Unit
                     Text(text = device.name, style = MaterialTheme.typography.bodyLarge)
                     Text(text = device.address, style = MaterialTheme.typography.bodySmall)
                 }
-                Divider()
+                HorizontalDivider()
             }
         }
     }

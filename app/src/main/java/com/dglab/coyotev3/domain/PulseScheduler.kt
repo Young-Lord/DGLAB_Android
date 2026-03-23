@@ -21,9 +21,10 @@ class PulseScheduler(
     private var waitingSequence: Int = 0
     private var sequenceCounter: Int = 0
     private var forceZero: Boolean = false
+    private var frameIndex: Int = 0
 
-    var channelAFrame: ChannelFrame = defaultFrame()
-    var channelBFrame: ChannelFrame = mutedFrame()
+    private var channelAFrames: List<ChannelFrame> = listOf(defaultFrame())
+    private var channelBFrames: List<ChannelFrame> = listOf(mutedFrame())
 
     fun start(scope: CoroutineScope) {
         if (sendJob?.isActive == true) return
@@ -49,6 +50,16 @@ class PulseScheduler(
         pendingDeltaA = 0
         pendingDeltaB = 0
         forceZero = true
+    }
+
+    fun setWaveFrames(channelA: List<ChannelFrame>, channelB: List<ChannelFrame>) {
+        if (channelA.isNotEmpty()) {
+            channelAFrames = channelA
+        }
+        if (channelB.isNotEmpty()) {
+            channelBFrames = channelB
+        }
+        frameIndex = 0
     }
 
     fun onB1(message: B1Message) {
@@ -90,13 +101,17 @@ class PulseScheduler(
             strengthB = 0
         }
 
+        val aFrame = channelAFrames[frameIndex % channelAFrames.size]
+        val bFrame = channelBFrames[frameIndex % channelBFrames.size]
+        frameIndex += 1
+
         val input = B0CommandInput(
             sequence = seq,
             strengthModeNibble = modeNibble,
             strengthA = strengthA,
             strengthB = strengthB,
-            channelA = channelAFrame,
-            channelB = channelBFrame
+            channelA = aFrame,
+            channelB = bFrame
         )
         return V3ProtocolCodec.encodeB0(input)
     }

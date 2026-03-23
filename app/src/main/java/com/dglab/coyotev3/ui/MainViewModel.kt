@@ -10,6 +10,8 @@ import com.dglab.coyotev3.domain.BleDeviceItem
 import com.dglab.coyotev3.domain.PulseScheduler
 import com.dglab.coyotev3.protocol.BfCommandInput
 import com.dglab.coyotev3.protocol.V3ProtocolCodec
+import com.dglab.coyotev3.protocol.WavePreset
+import com.dglab.coyotev3.protocol.WavePresets
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -24,6 +26,10 @@ data class MainUiState(
     val deviceStrengthA: Int = 0,
     val deviceStrengthB: Int = 0,
     val isSending: Boolean = false,
+    val softLimitA: Int = 120,
+    val softLimitB: Int = 120,
+    val selectedPresetId: String = WavePresets.breathing.id,
+    val presets: List<WavePreset> = WavePresets.all,
     val logs: List<String> = listOf("应用已启动")
 )
 
@@ -34,6 +40,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _state = MutableStateFlow(MainUiState())
     val state: StateFlow<MainUiState> = _state.asStateFlow()
+
+    init {
+        val preset = _state.value.presets.first()
+        scheduler.setWaveFrames(preset.frames, preset.frames)
+    }
 
     fun startScan() {
         _state.update {
@@ -99,8 +110,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             onConnected = { name ->
                 val bfDefaults = V3ProtocolCodec.encodeBf(
                     BfCommandInput(
-                        softLimitA = 120,
-                        softLimitB = 120,
+                        softLimitA = _state.value.softLimitA,
+                        softLimitB = _state.value.softLimitB,
                         freqBalanceA = 100,
                         freqBalanceB = 100,
                         strengthBalanceA = 100,
@@ -207,6 +218,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun emergencyStop() {
         scheduler.emergencyStop()
         appendLog("触发紧急停止，等待下一个周期写入")
+    }
+
+    fun selectPreset(presetId: String) {
+        val preset = _state.value.presets.firstOrNull { it.id == presetId } ?: return
+        scheduler.setWaveFrames(preset.frames, preset.frames)
+        _state.update { it.copy(selectedPresetId = presetId) }
+        appendLog("切换波形为 ${preset.label}")
+    }
+
+    fun applySoftLimit(softA: Int, softB: Int) {
+        val safeA = softA.coerceIn(0, 200)
+        val safeB = softB.coerceIn(0, 200)
+        val command = V3ProtocolCodec.encodeBf(
+            BfCommandInput(
+                softLimitA = safeA,
+                softLimitB = safeB,
+                freqBalanceA = 100,
+                freqBalanceB = 100,
+                strengthBalanceA = 100,
+                strengthBalanceB = 100
+            )
+        )
+        val ok = bleClient.write(command)
+        _state.update { it.copy(softLimitA = safeA, softLimitB = safeB) }
+        appendLog(if (ok) "已更新软上限 A=$safeA B=$safeB" else "软上限写入失败，请检查连接")
     }
 
     private fun appendLog(log: String) {
