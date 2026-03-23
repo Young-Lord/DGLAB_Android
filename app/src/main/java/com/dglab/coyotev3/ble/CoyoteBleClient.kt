@@ -13,6 +13,7 @@ import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
 import android.bluetooth.le.BluetoothLeScanner
 import android.bluetooth.le.ScanCallback
+import android.bluetooth.le.ScanSettings
 import android.bluetooth.le.ScanResult
 import android.content.Context
 import android.os.Build
@@ -79,6 +80,13 @@ class CoyoteBleClient(context: Context) {
                 }
             }
 
+            override fun onBatchScanResults(results: MutableList<ScanResult>) {
+                onLog("收到批量广播: count=${results.size}")
+                results.forEach { result ->
+                    onScanResult(ScanSettings.CALLBACK_TYPE_ALL_MATCHES, result)
+                }
+            }
+
             override fun onScanFailed(errorCode: Int) {
                 onError("扫描失败: $errorCode")
             }
@@ -89,8 +97,22 @@ class CoyoteBleClient(context: Context) {
             onError("设备不支持 BLE 扫描")
             return
         }
-        scanner?.startScan(callback)
-        onLog("已调用 BluetoothLeScanner.startScan")
+
+        val settings = ScanSettings.Builder()
+            .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
+            .setCallbackType(ScanSettings.CALLBACK_TYPE_ALL_MATCHES)
+            .build()
+
+        try {
+            scanner?.startScan(emptyList(), settings, callback)
+            onLog("已调用 BluetoothLeScanner.startScan(LOW_LATENCY, ALL_MATCHES)")
+        } catch (securityException: SecurityException) {
+            scanCallback = null
+            onError("扫描启动失败(权限): ${securityException.message ?: "unknown"}")
+        } catch (throwable: Throwable) {
+            scanCallback = null
+            onError("扫描启动异常: ${throwable.message ?: throwable::class.java.simpleName}")
+        }
     }
 
     @SuppressLint("MissingPermission")
@@ -106,7 +128,13 @@ class CoyoteBleClient(context: Context) {
         val scannerPresent = scanner != null
         val bluetoothEnabled = isBluetoothEnabled()
         val locationEnabled = isLocationEnabled()
-        return "sdk=$sdk adapter=$adapterPresent scanner=$scannerPresent btEnabled=$bluetoothEnabled locationEnabled=$locationEnabled"
+        val supportsExtendedAdvertising = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            adapter?.isLeExtendedAdvertisingSupported == true
+        } else {
+            false
+        }
+        val supportsOffloadedFiltering = adapter?.isOffloadedFilteringSupported == true
+        return "sdk=$sdk adapter=$adapterPresent scanner=$scannerPresent btEnabled=$bluetoothEnabled locationEnabled=$locationEnabled extAdv=$supportsExtendedAdvertising offloadFilter=$supportsOffloadedFiltering"
     }
 
     @SuppressLint("MissingPermission")
