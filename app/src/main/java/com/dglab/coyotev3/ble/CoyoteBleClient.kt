@@ -16,6 +16,7 @@ import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanResult
 import android.content.Context
 import android.os.Build
+import android.location.LocationManager
 
 class CoyoteBleClient(context: Context) {
     private val appContext = context.applicationContext
@@ -32,23 +33,49 @@ class CoyoteBleClient(context: Context) {
 
     @SuppressLint("MissingPermission")
     fun startScan(
-        onDeviceFound: (BluetoothDevice) -> Unit,
-        onError: (String) -> Unit
+        onDeviceFound: (BluetoothDevice, String?) -> Unit,
+        onError: (String) -> Unit,
+        onLog: (String) -> Unit
     ) {
+        onLog("扫描预检: ${buildScanPrecheckReport()}")
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            onLog("提示: Android 12+ 通常不需要定位权限, 但部分机型仍要求系统定位开关开启")
+        }
         if (!isBluetoothEnabled()) {
             onError("蓝牙未开启")
             return
         }
         if (scanCallback != null) {
+            onLog("扫描请求被忽略: 已存在进行中的扫描")
             return
         }
 
+        val seenAddresses = linkedSetOf<String>()
+        var scanResultCount = 0
         val callback = object : ScanCallback() {
             override fun onScanResult(callbackType: Int, result: ScanResult) {
                 val device = result.device ?: return
-                val name = device.name ?: return
-                if (name.startsWith(CoyoteBleConstants.NAME_PREFIX_MAIN)) {
-                    onDeviceFound(device)
+                val advertisedName = result.scanRecord?.deviceName ?: device.name
+                val hasTargetName = advertisedName?.startsWith(CoyoteBleConstants.NAME_PREFIX_MAIN) == true
+                val hasTargetService = (
+                    result.scanRecord
+                        ?.serviceUuids
+                        ?.any { parcelUuid -> parcelUuid.uuid == CoyoteBleConstants.SERVICE_V3_UUID }
+                    ) == true
+                val isCandidate = hasTargetName || hasTargetService
+
+                scanResultCount += 1
+                if (scanResultCount <= 12) {
+                    onLog(
+                        "广播[$scanResultCount]: name=${advertisedName ?: "<null>"} address=${device.address} rssi=${result.rssi} candidate=$isCandidate"
+                    )
+                }
+
+                if (isCandidate) {
+                    if (seenAddresses.add(device.address)) {
+                        onLog("扫描命中设备: name=${advertisedName ?: "<null>"} address=${device.address}")
+                    }
+                    onDeviceFound(device, advertisedName)
                 }
             }
 
@@ -58,7 +85,12 @@ class CoyoteBleClient(context: Context) {
         }
 
         scanCallback = callback
-        scanner?.startScan(callback) ?: onError("设备不支持 BLE 扫描")
+        if (scanner == null) {
+            onError("设备不支持 BLE 扫描")
+            return
+        }
+        scanner?.startScan(callback)
+        onLog("已调用 BluetoothLeScanner.startScan")
     }
 
     @SuppressLint("MissingPermission")
@@ -66,6 +98,15 @@ class CoyoteBleClient(context: Context) {
         val callback = scanCallback ?: return
         scanner?.stopScan(callback)
         scanCallback = null
+    }
+
+    fun buildScanPrecheckReport(): String {
+        val sdk = Build.VERSION.SDK_INT
+        val adapterPresent = adapter != null
+        val scannerPresent = scanner != null
+        val bluetoothEnabled = isBluetoothEnabled()
+        val locationEnabled = isLocationEnabled()
+        return "sdk=$sdk adapter=$adapterPresent scanner=$scannerPresent btEnabled=$bluetoothEnabled locationEnabled=$locationEnabled"
     }
 
     @SuppressLint("MissingPermission")
@@ -250,6 +291,18 @@ class CoyoteBleClient(context: Context) {
                 descriptor.value = data
                 gatt.writeDescriptor(descriptor)
             }
+        }
+    }
+
+    private fun isLocationEnabled(): Boolean {
+        val locationManager = appContext.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+            ?: return false
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            locationManager.isLocationEnabled
+        } else {
+            @Suppress("DEPRECATION")
+            locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER) ||
+                locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
         }
     }
 

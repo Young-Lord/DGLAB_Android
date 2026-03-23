@@ -67,7 +67,8 @@ class MainActivity : ComponentActivity() {
                 onDecrementB = viewModel::decrementB,
                 onEmergencyStop = viewModel::emergencyStop,
                 onSelectPreset = viewModel::selectPreset,
-                onApplySoftLimit = viewModel::applySoftLimit
+                onApplySoftLimit = viewModel::applySoftLimit,
+                onPermissionResult = viewModel::onPermissionResult
             )
         }
     }
@@ -88,12 +89,14 @@ private fun AppRoot(
     onDecrementB: () -> Unit,
     onEmergencyStop: () -> Unit,
     onSelectPreset: (String) -> Unit,
-    onApplySoftLimit: (Int, Int) -> Unit
+    onApplySoftLimit: (Int, Int) -> Unit,
+    onPermissionResult: (Map<String, Boolean>) -> Unit
 ) {
     var allPermissionsGranted by remember { mutableStateOf(false) }
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) { result ->
+        onPermissionResult(result)
         allPermissionsGranted = result.values.all { it }
         if (allPermissionsGranted) {
             onRequestPermissionAndScan()
@@ -131,6 +134,7 @@ private fun AppRoot(
                 text = "连接状态: ${state.connectionState.toUiText()}",
                 style = MaterialTheme.typography.bodyMedium
             )
+            Text(text = state.permissionSummary, style = MaterialTheme.typography.bodySmall)
             Text(text = "电量: ${state.batteryLevel?.let { "$it%" } ?: "--"}")
             Text(text = "强度 A/B: ${state.deviceStrengthA}/${state.deviceStrengthB}")
             Text(

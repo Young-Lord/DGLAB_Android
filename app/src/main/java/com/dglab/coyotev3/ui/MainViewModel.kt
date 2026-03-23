@@ -5,6 +5,7 @@ import android.bluetooth.BluetoothDevice
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.dglab.coyotev3.domain.ConnectionState
+import com.dglab.coyotev3.ble.BlePermissions
 import com.dglab.coyotev3.ble.CoyoteBleClient
 import com.dglab.coyotev3.domain.BleDeviceItem
 import com.dglab.coyotev3.domain.PulseScheduler
@@ -16,6 +17,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 data class MainUiState(
     val connectionState: ConnectionState = ConnectionState.Disconnected,
@@ -30,6 +34,7 @@ data class MainUiState(
     val softLimitB: Int = 120,
     val selectedPresetId: String = WavePresets.breathing.id,
     val presets: List<WavePreset> = WavePresets.all,
+    val permissionSummary: String = "权限状态: 未检查",
     val logs: List<String> = listOf("应用已启动")
 )
 
@@ -37,6 +42,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val bleClient = CoyoteBleClient(application)
     private val scheduler = PulseScheduler(sendB0 = bleClient::write)
     private val discoveredDevices = linkedMapOf<String, BluetoothDevice>()
+    private val discoveredNames = linkedMapOf<String, String?>()
+    private var scanWatchdogJob: Job? = null
 
     private val _state = MutableStateFlow(MainUiState())
     val state: StateFlow<MainUiState> = _state.asStateFlow()
@@ -47,6 +54,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun startScan() {
+        val missing = BlePermissions.missingPermissions(getApplication())
+        if (missing.isNotEmpty()) {
+            val message = "缺少权限: ${missing.joinToString { BlePermissions.shortName(it) }}"
+            appendLog(message)
+            _state.update {
+                it.copy(
+                    connectionState = ConnectionState.Failed(message),
+                    statusMessage = message
+                )
+            }
+            return
+        }
+
         _state.update {
             it.copy(
                 connectionState = ConnectionState.Scanning,
@@ -55,17 +75,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         appendLog("开始扫描设备")
         discoveredDevices.clear()
+        discoveredNames.clear()
 
         bleClient.startScan(
-            onDeviceFound = { device ->
+            onDeviceFound = { device, advertisedName ->
                 val address = device.address
                 discoveredDevices[address] = device
+                discoveredNames[address] = advertisedName ?: device.name
+                appendLog("发现设备: ${(advertisedName ?: device.name) ?: "Unknown"} / $address")
                 _state.update { current ->
                     current.copy(
                         devices = discoveredDevices.values.map { found ->
+                            val foundAddress = found.address
                             BleDeviceItem(
-                                name = found.name ?: "Unknown",
-                                address = found.address
+                                name = discoveredNames[foundAddress] ?: found.name ?: "Unknown",
+                                address = foundAddress
                             )
                         }
                     )
@@ -79,11 +103,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         statusMessage = message
                     )
                 }
-            }
+            },
+            onLog = ::appendLog
         )
+
+        scanWatchdogJob?.cancel()
+        scanWatchdogJob = viewModelScope.launch {
+            delay(10_000)
+            if (_state.value.connectionState == ConnectionState.Scanning && _state.value.devices.isEmpty()) {
+                appendLog("10秒内未发现设备。请检查: 1) 手机蓝牙已开 2) 设备在广播 3) 已授予扫描权限 4) 系统定位服务已开")
+            }
+        }
     }
 
     fun stopScan() {
+        scanWatchdogJob?.cancel()
+        scanWatchdogJob = null
         bleClient.stopScan()
         appendLog("停止扫描")
         _state.update {
@@ -97,6 +132,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun connect(address: String) {
         val device = discoveredDevices[address] ?: return
+        scanWatchdogJob?.cancel()
+        scanWatchdogJob = null
         appendLog("开始连接 ${device.name ?: address}")
         _state.update {
             it.copy(
@@ -171,6 +208,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun disconnect() {
+        scanWatchdogJob?.cancel()
+        scanWatchdogJob = null
         scheduler.stop()
         bleClient.disconnect()
         appendLog("手动断开连接")
@@ -243,6 +282,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val ok = bleClient.write(command)
         _state.update { it.copy(softLimitA = safeA, softLimitB = safeB) }
         appendLog(if (ok) "已更新软上限 A=$safeA B=$safeB" else "软上限写入失败，请检查连接")
+    }
+
+    fun onPermissionResult(result: Map<String, Boolean>) {
+        val summary = result.entries.joinToString(separator = ", ") { (permission, granted) ->
+            "${BlePermissions.shortName(permission)}=${if (granted) "granted" else "denied"}"
+        }
+        appendLog("权限结果: $summary")
+        _state.update {
+            it.copy(permissionSummary = "权限状态: $summary")
+        }
     }
 
     private fun appendLog(log: String) {
