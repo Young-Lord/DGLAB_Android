@@ -1,0 +1,204 @@
+package com.dglab.coyotev3.ble
+
+import android.annotation.SuppressLint
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothGatt
+import android.bluetooth.BluetoothGattCallback
+import android.bluetooth.BluetoothGattCharacteristic
+import android.bluetooth.BluetoothGattDescriptor
+import android.bluetooth.BluetoothGattService
+import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothProfile
+import android.bluetooth.le.BluetoothLeScanner
+import android.bluetooth.le.ScanCallback
+import android.bluetooth.le.ScanResult
+import android.content.Context
+import android.os.Build
+
+class CoyoteBleClient(context: Context) {
+    private val appContext = context.applicationContext
+    private val bluetoothManager: BluetoothManager =
+        appContext.getSystemService(BluetoothManager::class.java)
+    private val adapter: BluetoothAdapter? = bluetoothManager.adapter
+    private val scanner: BluetoothLeScanner?
+        get() = adapter?.bluetoothLeScanner
+
+    private var scanCallback: ScanCallback? = null
+    private var bluetoothGatt: BluetoothGatt? = null
+
+    fun isBluetoothEnabled(): Boolean = adapter?.isEnabled == true
+
+    @SuppressLint("MissingPermission")
+    fun startScan(
+        onDeviceFound: (BluetoothDevice) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        if (!isBluetoothEnabled()) {
+            onError("蓝牙未开启")
+            return
+        }
+        if (scanCallback != null) {
+            return
+        }
+
+        val callback = object : ScanCallback() {
+            override fun onScanResult(callbackType: Int, result: ScanResult) {
+                val device = result.device ?: return
+                val name = device.name ?: return
+                if (name.startsWith(CoyoteBleConstants.NAME_PREFIX_MAIN)) {
+                    onDeviceFound(device)
+                }
+            }
+
+            override fun onScanFailed(errorCode: Int) {
+                onError("扫描失败: $errorCode")
+            }
+        }
+
+        scanCallback = callback
+        scanner?.startScan(callback) ?: onError("设备不支持 BLE 扫描")
+    }
+
+    @SuppressLint("MissingPermission")
+    fun stopScan() {
+        val callback = scanCallback ?: return
+        scanner?.stopScan(callback)
+        scanCallback = null
+    }
+
+    @SuppressLint("MissingPermission")
+    fun connect(
+        device: BluetoothDevice,
+        onConnected: (String?) -> Unit,
+        onDisconnected: () -> Unit,
+        onError: (String) -> Unit,
+        onNotifyData: (ByteArray) -> Unit,
+        onBatteryData: (Int) -> Unit
+    ) {
+        stopScan()
+        bluetoothGatt?.close()
+
+        bluetoothGatt = device.connectGatt(appContext, false, object : BluetoothGattCallback() {
+            override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
+                if (status != BluetoothGatt.GATT_SUCCESS) {
+                    onError("连接失败 status=$status")
+                    gatt.close()
+                    bluetoothGatt = null
+                    return
+                }
+
+                when (newState) {
+                    BluetoothProfile.STATE_CONNECTED -> {
+                        gatt.discoverServices()
+                    }
+
+                    BluetoothProfile.STATE_DISCONNECTED -> {
+                        onDisconnected()
+                        gatt.close()
+                        bluetoothGatt = null
+                    }
+                }
+            }
+
+            override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
+                if (status != BluetoothGatt.GATT_SUCCESS) {
+                    onError("服务发现失败 status=$status")
+                    return
+                }
+
+                val controlService = gatt.getService(CoyoteBleConstants.SERVICE_V3_UUID)
+                if (controlService == null) {
+                    onError("未找到 V3 服务")
+                    return
+                }
+
+                val notifyCharacteristic =
+                    controlService.getCharacteristic(CoyoteBleConstants.NOTIFY_CHARACTERISTIC_UUID)
+                if (notifyCharacteristic != null) {
+                    enableNotification(gatt, notifyCharacteristic)
+                }
+
+                val batteryService = gatt.getService(CoyoteBleConstants.BATTERY_SERVICE_UUID)
+                val batteryCharacteristic =
+                    batteryService?.getCharacteristic(CoyoteBleConstants.BATTERY_CHARACTERISTIC_UUID)
+                if (batteryCharacteristic != null) {
+                    enableNotification(gatt, batteryCharacteristic)
+                    gatt.readCharacteristic(batteryCharacteristic)
+                }
+
+                onConnected(gatt.device.name)
+            }
+
+            override fun onCharacteristicChanged(
+                gatt: BluetoothGatt,
+                characteristic: BluetoothGattCharacteristic,
+                value: ByteArray
+            ) {
+                when (characteristic.uuid) {
+                    CoyoteBleConstants.NOTIFY_CHARACTERISTIC_UUID -> onNotifyData(value)
+                    CoyoteBleConstants.BATTERY_CHARACTERISTIC_UUID -> {
+                        onBatteryData(value.firstOrNull()?.toInt()?.and(0xFF) ?: -1)
+                    }
+                }
+            }
+
+            @Deprecated("Deprecated in Java")
+            override fun onCharacteristicChanged(
+                gatt: BluetoothGatt,
+                characteristic: BluetoothGattCharacteristic
+            ) {
+                onCharacteristicChanged(gatt, characteristic, characteristic.value)
+            }
+
+            override fun onCharacteristicRead(
+                gatt: BluetoothGatt,
+                characteristic: BluetoothGattCharacteristic,
+                value: ByteArray,
+                status: Int
+            ) {
+                if (status != BluetoothGatt.GATT_SUCCESS) {
+                    return
+                }
+                if (characteristic.uuid == CoyoteBleConstants.BATTERY_CHARACTERISTIC_UUID) {
+                    onBatteryData(value.firstOrNull()?.toInt()?.and(0xFF) ?: -1)
+                }
+            }
+
+            @Deprecated("Deprecated in Java")
+            override fun onCharacteristicRead(
+                gatt: BluetoothGatt,
+                characteristic: BluetoothGattCharacteristic,
+                status: Int
+            ) {
+                onCharacteristicRead(gatt, characteristic, characteristic.value, status)
+            }
+        }, if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) BluetoothDevice.TRANSPORT_LE else 0)
+    }
+
+    @SuppressLint("MissingPermission")
+    fun disconnect() {
+        bluetoothGatt?.disconnect()
+        bluetoothGatt?.close()
+        bluetoothGatt = null
+    }
+
+    @SuppressLint("MissingPermission")
+    fun write(data: ByteArray): Boolean {
+        val gatt = bluetoothGatt ?: return false
+        val service: BluetoothGattService = gatt.getService(CoyoteBleConstants.SERVICE_V3_UUID) ?: return false
+        val characteristic = service.getCharacteristic(CoyoteBleConstants.WRITE_CHARACTERISTIC_UUID) ?: return false
+        characteristic.value = data
+        return gatt.writeCharacteristic(characteristic)
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun enableNotification(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic) {
+        gatt.setCharacteristicNotification(characteristic, true)
+        val cccd: BluetoothGattDescriptor =
+            characteristic.getDescriptor(CoyoteBleConstants.CCCD_UUID) ?: return
+        cccd.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+        gatt.writeDescriptor(cccd)
+    }
+
+}
